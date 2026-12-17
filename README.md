@@ -11,7 +11,7 @@ It is a spectator game. Open the page and press **Play**.
 - The match is the same for everyone: it starts on a fixed UTC schedule (60 min + about 2 min pause, then the next match starts by itself). Open the page at any time and you join the live match; a few seconds of "JOINING" catch-up is normal.
 - Timer, alive counter, kill feed and a shared win board are on screen.
 - The camera follows the best fight by itself; click or drag to take manual control, press Auto to give it back.
-- Open a fighter to see previous wins, matches played, favorite weapon and skills. The shared career starts at match #374. Higher survival rank and wins boost skill growth. The original 20 on the landing page are a subset of the 100 entrants.
+- Open a fighter to see previous wins, matches played, favorite weapon and skills. The shared career starts at match #374. Higher survival rank and wins boost skill growth. All 100 callsigns share 20 original emblems.
 - `?play=1` goes directly to the current match. `?trailer=1` hides the HUD for recording.
 - The last two fighters duel at 59:20. At the time limit, remaining health breaks a stalemate.
 

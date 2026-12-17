@@ -103,13 +103,14 @@ function updateHistory() {
 
 function stateLabel(next) {
   state=next;
-  byId('status').textContent={standby:'STANDBY',running:broadcast()?'LIVE BROADCAST':'BATTLE LIVE',paused:'PAUSED',ended:'MATCH COMPLETE'}[state];
+  byId('status').textContent={standby:'STANDBY',running:broadcast()?'LIVE':'BATTLE LIVE',paused:'PAUSED',ended:'MATCH COMPLETE'}[state];
   byId('statusDot').classList.toggle('running',state==='running');
 }
 
 function reset(current){
   slot=current;
   tick=0;
+  byId('sync').hidden=false;
   before.clear();
   battle=trainedBattle(slot.number,records);
   const roster=battle.fighters;
@@ -126,7 +127,6 @@ function reset(current){
   shell.classList.toggle('survival',survival());
   shell.classList.toggle('broadcast',broadcast());
   cameraButton.hidden=!survival();
-  byId('boardTitle').textContent=broadcast()?'BROADCAST LEADERBOARD':'LIVE LEADERBOARD';
   byId('arena').dataset.mode=battle.mode;
   byId('winsPanel').hidden=!fullMode();
   byId('loserLabel').textContent=matchSnapshot.source==='live'?'BIGGEST LOSER':'LOWEST HEALTH';
@@ -135,8 +135,6 @@ function reset(current){
   if(survival())renderer.spectator.reset(true);
   spectatorControls.clear();
   fighterById=new Map(battle.fighters.map(f=>[f.id,f]));
-  byId('volumeLabel').textContent=matchSnapshot.source==='live'?'24H POOL VOL.':'MATCH LENGTH';
-  byId('volume').textContent=matchSnapshot.source!=='live'?(fullMode()?'60 MIN':survival()?Math.round(battle.duration/60)+' MIN':'QUICK'):roster.length?money.format(roster.reduce((value,f)=>value+f.volume,0)):'—';
   byId('total').textContent=' / '+roster.length;
   clearCamera(false);
   if(survival()){
@@ -149,7 +147,6 @@ function reset(current){
   feedKey='';
   winner.hidden=true;
   byId('countdown').textContent='';
-  byId('fieldMode').textContent=broadcast()?'LIVE ARENA':survival()?'SURVIVAL':battle.mode==='teams'?'BULL vs BEAR':'FREE FOR ALL';
   if(profile.open) profile.close();
   stateLabel('running');
   deploy();
@@ -247,7 +244,6 @@ function updateFeed() {
   const items=showField?battle.events.slice(0,5).map(event=>{
     const item=make('li');
     const message=make('b',event.message);
-    message.style.color=event.color;
     item.append(make('time',timeString(event.time)),message);
     return item;
   }):battle.kills.slice(0,5).map(k=>{
@@ -267,6 +263,10 @@ function updateFeed() {
 }
 
 function updateHud() {
+  if(!byId('sync').hidden){
+    byId('time').textContent=byId('alive').textContent='—';
+    return;
+  }
   const timer=byId('time');
   const tick=timeString(battle.elapsed);
   if(timer.textContent!==tick) timer.textContent=tick;

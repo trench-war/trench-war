@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Every coin is a fighter. Only one survives. A 100-fighter battle royale simulation, running around the clock. Simulation, not financial advice."><meta name="theme-color" content="#080d14"><title>TRENCH WAR — Every coin is a fighter. Only one survives.</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Every coin is a fighter. Only one survives. A 100-fighter battle royale simulation, running around the clock. Simulation, not financial advice."><meta name="theme-color" content="#E8E8E6"><title>TRENCH WAR — Every coin is a fighter. Only one survives.</title>
 <link rel="icon" type="image/png" href="assets/brand/favicon.png"><link rel="apple-touch-icon" href="assets/brand/apple-touch-icon.png">
 <meta property="og:type" content="website"><meta property="og:title" content="TRENCH WAR"><meta property="og:description" content="Every coin is a fighter. Only one survives."><meta property="og:url" content="https://trench-war.github.io/trench-war/"><meta property="og:image" content="https://trench-war.github.io/trench-war/assets/brand/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="TRENCH WAR"><meta name="twitter:description" content="Every coin is a fighter. Only one survives."><meta name="twitter:image" content="https://trench-war.github.io/trench-war/assets/brand/og.png">
@@ -31,7 +31,7 @@
   <section id="report">
     <div class="frame reveal">
       <i></i><i></i><i></i><i></i>
-      <div class="numbers"><span>ORIGINAL ROSTER</span><h2><b id="remaining">—</b> / 20</h2>ALIVE</div>
+      <div class="numbers"><h2><b id="remaining">—</b> / 100</h2>ALIVE</div>
       <div class="chronology"><div>60-MINUTE MATCH TIMELINE <span id="stamp"></span></div>
         <div id="phases"></div><div id="rail"><div id="fill"></div><time id="pin"></time></div><div id="ticks"></div>
       </div>
@@ -42,12 +42,12 @@
     </div>
   </section>
   <section id="units"><div class="reveal">
-    <div class="selector"><h2>SELECT FIGHTER</h2><span>06 UNITS AVAILABLE</span></div>
-    <div id="deck"></div><div id="intel" aria-live="polite"></div>
+    <div class="selector"><h2>SELECT FIGHTER</h2><span>100 FIGHTERS</span></div>
+    <div id="deck"></div><div class="pager"><button id="prev" aria-label="Previous fighters">←</button><span id="range"></span><button id="next" aria-label="Next fighters">→</button></div><div id="intel" aria-live="polite"></div>
   </div><small>SIMULATION ONLY &nbsp; // &nbsp; NOT FINANCIAL ADVICE</small></section>
   <dialog id="manual"><button aria-label="Close rules">×</button><h2>RULES</h2>
     <p>100 fighters drop into one shared match every 62 minutes. They loot for five minutes, then fight through eight shrinking zones. Elimination limits pace the battle. The last fighter standing wins.</p>
-    <p>The original roster tracks the first 20 callsigns. Scroll through the match to replay its history. Select a fighter to check their live status. PLAY opens the broadcast.</p>
+    <p>Select a fighter to check their live status. PLAY opens the broadcast.</p>
     <small>SIMULATION ONLY // NOT FINANCIAL ADVICE</small>
   </dialog>
   <div id="pointer"></div>
@@ -55,30 +55,31 @@
 
 <main class="shell" id="shell">
 <header class="hud">
-  <div class="hud-left"><div class="brand"><i></i> MEMECOIN BATTLEGROUND</div><div class="hud-stats"><div><small>MATCH TIME</small><strong id="time">00:00</strong></div><div><small>COMBATANTS</small><strong><span id="alive">100</span><em id="total"> / 100</em></strong></div></div></div>
-  <div class="title-frame"><div class="title-inner"><h1><span>TRENCH</span> <b>WAR</b></h1><div>MASSIVE BATTLE ROYALE <i></i> V0.7</div></div></div>
-  <div class="hud-right"><div class="hud-stats"><div><small id="volumeLabel">MATCH LENGTH</small><strong id="volume">—</strong></div><div><small>GAME MODE</small><strong>ROYALE</strong></div></div></div>
+  <a href="./" class="brand"><svg viewBox="0 0 40 46" width="34"><path d="M2 2H38V32L20 44 2 32Z" fill="none" stroke="currentColor" stroke-width="3"/><text x="20" y="26" text-anchor="middle">TW</text></svg>TRENCH WAR</a>
+  <div class="signal-game"><i id="statusDot"></i><span id="status">SYNCING</span> <span id="marketStatus"></span></div>
+  <div class="stats"><strong><span id="alive">—</span><em id="total"> / 100</em></strong> ALIVE</div>
+  <div class="stats"><strong id="time">—</strong> MATCH TIME</div>
 </header>
 <div class="workspace">
   <section class="arena" id="arena" aria-label="Battlefield">
     <div id="terrain" aria-hidden="true"></div>
     <canvas id="battle" aria-label="Battlefield. Select a fighter using the live leaderboard or click their sprite."></canvas>
-    <div class="field-head"><div><span class="status-dot" id="statusDot"></span><strong id="status">SYNCING</strong></div><small>TACTICAL THEATER <i></i> <span id="fieldMode">FREE FOR ALL</span></small><small id="marketStatus" role="status"></small><small id="zone"></small></div>
+    <div class="field-head" id="zone"></div>
     <div id="sync" class="sync" hidden role="status"><small>JOINING THE LIVE MATCH</small><b id="syncText"></b></div>
-    <div class="broadcast-strip" aria-label="Live broadcast"><span><i></i> LIVE ARENA</span><b id="shotLabel">DIRECTOR</b><small id="broadcastLeader"></small></div>
+    <div class="broadcast-strip" aria-label="Live broadcast"><b id="shotLabel">DIRECTOR</b><small id="broadcastLeader"></small></div>
     <div class="map"><div><span>TACTICAL MAP</span><i></i></div><canvas id="radar" width="236" height="142" aria-label="Tactical map with fighters, supplies, storm circles and camera viewport"></canvas></div>
     <div class="field-info"><div class="camera" aria-label="Camera"><button id="zoomOut" aria-label="Zoom out">−</button><button id="viewReset" aria-label="Reset camera" title="Reset camera">1×</button><button id="zoomIn" aria-label="Zoom in">+</button></div><small id="fps">— FPS</small></div>
     <div id="winner" class="winner" hidden role="status"><div class="victory-card"><img id="winnerArt" alt="" hidden><div><small id="winnerRibbon">MATCH COMPLETE</small><strong id="winnerName"></strong><span id="winnerDetail"></span><small id="countdown"></small></div></div></div><div class="record-tools"><small id="recordSource">DEMO MODE</small><button id="restoreHud" title="Show HUD (H)">Show HUD</button></div>
     <dialog id="profile"><button class="close" id="closeProfile" aria-label="Close stats">×</button><div id="profileBody"></div></dialog>
   </section>
   <aside class="sidebar">
-    <section class="panel board"><div class="panel-head"><h2 id="boardTitle">LIVE LEADERBOARD</h2><span class="live"><i></i> LIVE</span></div><ol id="leaders"></ol></section>
+    <section class="panel board"><div class="panel-head"><h2 id="boardTitle">LEADERBOARD</h2><span class="live"><i></i> LIVE</span></div><ol id="leaders"></ol></section>
     <div class="highlights">
       <section class="panel spotlight"><small>STRONGEST FIGHTER</small><div id="strongest"></div></section>
       <section class="panel spotlight red"><small id="loserLabel">BIGGEST LOSER</small><div id="loser"></div></section>
     </div>
     <section class="panel wins" id="winsPanel"><div class="panel-head"><h2>WIN BOARD</h2><span>CAREER</span></div><ol id="wins"></ol></section>
-    <section class="panel terminal"><div class="panel-head"><h2>TERMINAL FEED</h2><span id="feedKind">KILL FEED</span></div><ul id="feed" role="log"></ul><div class="terminal-end">&gt; <i></i></div></section>
+    <section class="panel terminal"><div class="panel-head"><h2>EVENTS</h2><span id="feedKind">KILL FEED</span></div><ul id="feed" role="log"></ul></section>
   <details class="panel history"><summary>WINNER HISTORY <span id="historyCount"></span></summary><ol id="history"></ol></details>
   </aside>
 </div>

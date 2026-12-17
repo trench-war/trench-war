@@ -1,4 +1,4 @@
-import {roster} from './fighters.mjs';
+import {roster,emblem} from './fighters.mjs';
 import {coast,river,roads,districts} from './survival-map.mjs';
 
 const $=s=>document.querySelector(s), front=$('#front');
@@ -19,11 +19,18 @@ $('#terrainLines').innerHTML='<g fill="none" stroke="#aeaeab" stroke-width="26">
   districts.map(d=>'<text x="'+d.x+'" y="'+d.y+'" text-anchor="middle" fill="#858583" font-family="monospace" font-size="255">'+d.name+'</text>').join('');
 
 let selected;
-for(const [i,name] of ['VOLT','REAPER','VIPER','NOVA','TITAN','GHOST'].entries()){
-  const unit=roster.find(f=>f.name===name);
-  const mark=new DOMParser().parseFromString(decodeURIComponent(unit.logo.split(',')[1]),'image/svg+xml').querySelector('path');
+let page=0;
+function showPage(n){
+  page=(n+5)%5;
+  $('#range').textContent=pad(page*20+1)+' — '+(page+1)*20;
+  [...$('#deck').children].forEach((card,i)=>card.hidden=Math.floor(i/20)!==page);
+}
+$('#prev').onclick=()=>showPage(page-1);
+$('#next').onclick=()=>showPage(page+1);
+for(const [i,unit] of roster.entries()){
+  const name=unit.name;
   const card=document.createElement('button');
-  card.innerHTML='<small>'+pad(i+1)+'</small><svg viewBox="-33 -33 66 66"><path fill-rule="evenodd" d="'+mark.getAttribute('d')+'"/></svg><b>'+name+'</b>';
+  card.innerHTML='<small>'+pad(i+1)+'</small><svg viewBox="-33 -33 66 66"><path fill-rule="evenodd" d="'+emblem[unit.emblem]+'"/></svg><b>'+name+'</b>';
   card.setAttribute('aria-pressed','false');
   card.onclick=()=>{
     $('#deck [aria-pressed=true]')?.setAttribute('aria-pressed','false');
@@ -33,51 +40,39 @@ for(const [i,name] of ['VOLT','REAPER','VIPER','NOVA','TITAN','GHOST'].entries()
   };
   $('#deck').append(card);
 }
+showPage(0);
 function inspect(){
-  if(!selected||!synced)return;
+  if(!selected||!now)return;
   const id=selected.id,hp=now.points[3*selected.index+2];
   const death=kills.find(k=>k.target===id);
   $('#intel').textContent=id+'  //  '+(death?'ELIMINATED '+clock(death.time):Math.ceil(hp*100)+'% HP')+'  //  '+kills.filter(k=>k.by===id).length+' KO  //  MATCH #'+number;
 }
 
 const worker=new Worker(new URL('./telemetry.mjs',import.meta.url),{type:'module'});
-let now,number,zones,history=[],kills=[],winner,start,previous,elapsed,synced=false,received;
+let now,number,zones,kills=[],winner,previous,received;
 worker.onmessage=({data})=>{
   if(data.number!==undefined){
-    ({number,zones,elapsed}=data);
-    synced=false;start=performance.now();
-    history=[];now=previous=null;
+    ({number,zones}=data);
+    now=previous=null;
+    $('#readout').textContent='SYNCING UTC';
+    $('#remaining').textContent='—';
+    for(const id of ['intel','log','stamp','pin','caption'])$('#'+id).textContent='';
     $('#phases').innerHTML=data.ends.map((end,i)=>'<span style="width:'+((end-(data.ends[i-1]||0))/36)+'%">'+(i?'Z'+i:'DROP')+'</span>').join('');
   }
-  history.push(...data.frames);
-  if(data.kills)kills=data.kills;
-  if(data.now){
-    synced=true;received=performance.now();
-    previous=now;
-    ({now,winner}=data);
-    inspect();
-  }else if(data.frames.length){now=history.at(-1);}
+  if(!data.now)return;
+  received=performance.now();
+  previous=now;
+  ({now,winner,kills}=data);
+  inspect();
+  const critical=roster.find((_,i)=>now.points[3*i+2]>0&&now.points[3*i+2]<=.15);
+  updateReport(now.t,now.living,now.phase,critical);
 };
 worker.onerror=()=>$('#readout').textContent='SYNC UNAVAILABLE';
 document.addEventListener('visibilitychange',()=>worker.postMessage(document.hidden));
 $('#ticks').innerHTML=Array.from({length:13},(_,i)=>'<span>'+i*5+'m</span>').join('');
 
-// Interpolate positions only. Death, health and phase changes use recorded states.
-function sample(t){
-  let lo=0,hi=history.length;
-  while(lo+1<hi){
-    const mid=(lo+hi)>>1;
-    if(history[mid].t<=t)lo=mid;else hi=mid;
-  }
-  let a=history[lo],b=history[lo+1]||now;
-  if(previous&&previous.t>a.t&&previous.t<=t)a=previous;
-  if(t>=now.t)a=now;
-  const mix=clamp((t-a.t)/(b.t-a.t||1));
-  const lerp=(x,y)=>x+(y-x)*mix;
-  return {a,b,lerp,t};
-}
 const radar=$('#overviewRadar'),tactical=$('#tactical');
-let scrollProgress=0,heroVisible=true,reportVisible=false;
+let heroVisible=true,reportVisible=false;
 function layout(){
   for(const canvas of [radar,tactical]){
     const scale=Math.min(devicePixelRatio,2);
@@ -88,7 +83,6 @@ function layout(){
 }
 function scrollState(){
   const top=$('#report').getBoundingClientRect().top;
-  scrollProgress=clamp(1-top/(innerHeight*.8));
   heroVisible=top>0;
   reportVisible=top<innerHeight&&$('#units').getBoundingClientRect().top>0;
 }
@@ -96,7 +90,10 @@ addEventListener('resize',layout);
 addEventListener('scroll',scrollState,{passive:true});
 layout();
 const orange='#ff4f00';
-function draw(canvas,{a,b,t,lerp},hero){
+function draw(canvas,hero,ms){
+  const a=now,b=previous??a,t=a.t;
+  const mix=reduce.matches?1:clamp((ms-received)/125);
+  const lerp=(x,y)=>y+(x-y)*mix;
   const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
   const scale=Math.min(w,h)/(hero?16600:16800),px=Math.min(devicePixelRatio,2)/scale;
   ctx.resetTransform();ctx.clearRect(0,0,w,h);
@@ -111,12 +108,11 @@ function draw(canvas,{a,b,t,lerp},hero){
   }else for(const z of zones.slice(1))ring(z.x,z.y,z.r,'#1c1c1c66',.8);
   const radius=lerp(a.z.r,b.z.r);
   ring(lerp(a.z.x,b.z.x),lerp(a.z.y,b.z.y),radius,orange,1.7);
-  let count=0,core=0,critical;
+  let critical;
   const dot=hero?2.45:2.9;
   for(let i=0;i<roster.length;i++){
     const j=i*3,hp=a.points[j+2];
     if(!hp)continue;
-    count++;if(i<20)core++;
     const x=lerp(a.points[j],b.points[j]),y=lerp(a.points[j+1],b.points[j+1]);
     const danger=hp<=.15;
     if(danger&&!critical)critical={id:roster[i].id,x,y};
@@ -124,37 +120,32 @@ function draw(canvas,{a,b,t,lerp},hero){
     ctx.beginPath();ctx.arc(x,y,px*dot,0,Math.PI*2);ctx.fill();
   }
   if(!reduce.matches)for(const k of kills){
-    const age=(t-k.time)/(hero&&t<now.t-1?32:1);
+    const age=t-k.time;
     if(age>=0&&age<1){
       ctx.globalAlpha=1-age;ring(k.x,k.y,px*(3+age*15),orange,2);ctx.globalAlpha=1;
     }
   }
-  if(hero){
-    const replay=!synced||t<now.t-1;
-    const label=(replay?'REPLAY ':winner?'FINAL ':'LIVE ')+clock(t)+'<br>FIGHTERS: '+count;
-    if($('#readout').innerHTML!==label)$('#readout').innerHTML=label;
-  }else{
-    if(critical){
+  if(!hero&&critical){
       ctx.fillStyle=orange;ctx.font=(12*px)+'px monospace';
       ctx.textAlign=critical.x>6000?'right':'left';
       ctx.fillText(critical.id+' [DYING]',critical.x,critical.y-10*px);
     }
-    updateReport(t,core,count,a.phase,critical);
-  }
+
 }
 let lastReport='';
-function updateReport(t,core,count,phase,critical){
+function updateReport(t,count,phase,critical){
   const progress=t/3600;
   $('#fill').style.transform='scaleX('+progress+')';
   $('#pin').style.left=(progress*100)+'%';
-  const state=!synced||t<now.t-.5?'REPLAY':winner?'FINAL':'LIVE';
+  const state=winner?'FINAL':'LIVE';
   const key=[number,clock(t),count,phase,critical?.id,state].join('/');
   if(key===lastReport)return;
   lastReport=key;
-  $('#remaining').textContent=core;
+  $('#readout').innerHTML=state+' '+clock(t)+'<br>'+count+' / 100 ALIVE';
+  $('#remaining').textContent=count;
   $('#stamp').textContent=state+' #'+number;
   $('#pin').textContent=clock(t);
-  $('#caption').textContent=count+' / 100 ALIVE  //  '+(t<300?'DROP': 'ZONE '+Math.min(8,phase+1))+(state==='FINAL'?'  //  WINNER '+winner:'');
+  $('#caption').textContent='MATCH STATUS  //  '+(t<300?'DROP': 'ZONE '+Math.min(8,phase+1))+(state==='FINAL'?'  //  WINNER '+winner:'');
   const rows=kills.filter(k=>k.time<=t).slice(0,7).reverse();
   $('#log').innerHTML=rows.map(k=>'<div><time>'+clock(k.time)+'</time>'+k.by+' &gt; '+k.target+'</div>').join('')||'NO ELIMINATIONS YET';
   if(critical)$('#log').insertAdjacentHTML('beforeend','<div class="critical"><time>'+clock(t)+'</time>'+critical.id+' [DYING]</div>');
@@ -224,12 +215,7 @@ function frame(ms){
   }
   if(!now||ms-paint<(reduce.matches?500:light?32:0))return;
   paint=ms;
-  if(heroVisible){
-    const p=reduce.matches?1:clamp((ms-start)/26000);
-    const live=previous&&p===1&&!reduce.matches?previous.t+(now.t-previous.t)*clamp((ms-received)/125):now.t;
-    const t=p===1?live:Math.min(now.t,40+Math.max(0,elapsed-40)*p);
-    draw(radar,sample(t),true);
-  }
-  if(reportVisible&&synced)draw(tactical,sample(now.t*(reduce.matches?1:scrollProgress)),false);
+  if(heroVisible)draw(radar,true,ms);
+  if(reportVisible)draw(tactical,false,ms);
 }
 requestAnimationFrame(frame);

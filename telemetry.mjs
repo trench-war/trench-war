@@ -6,6 +6,11 @@ import records from './career-data.mjs';
 import {stepSurvival,airborneAt,planeAt,FULL} from './survival.mjs';
 
 
+let offset=0;
+fetch('./?clock='+Date.now(),{method:'HEAD',cache:'no-store'}).then(response=>{
+  const drift=Date.parse(response.headers.get('date'))+500-Date.now();
+  if(Number.isFinite(drift)&&Math.abs(drift)>2500)offset=drift;
+}).catch(()=>{});
 let number, battle, tick, paused=false;
 function sample(){
   const b=battle;
@@ -14,29 +19,27 @@ function sample(){
     const p=b.elapsed<f.jumpAt?planeAt(b):b.elapsed<f.landAt?airborneAt(b,f):f;
     points.set([p.x,p.y,Math.max(0,f.hp/f.maxHp)],3*i);
   });
-  return {points,t:b.elapsed,z:{...b.zone},phase:b.phase};
+  return {living:b.living,points,t:b.elapsed,z:{...b.zone},phase:b.phase};
 }
 function update(){
   if(paused)return;
-  const slot=slotAt(Date.now());
+  const slot=slotAt(Date.now()+offset);
   if(number!==slot.number){
     if(battle?.winner&&number===FIRST+records.length)records.push(outcome(battle));
     while(FIRST+records.length<slot.number)records.push(simulate(FIRST+records.length,records).record);
     number=slot.number;
     tick=0;
     battle=trainedBattle(number,records);
-    postMessage({number,elapsed:slot.seconds,zones:battle.zones,ends:[FULL.loot,...battle.schedule.map(s=>s[1])],frames:[sample()]});
+    postMessage({number,zones:battle.zones,ends:[FULL.loot,...battle.schedule.map(s=>s[1])]});
   }
-  const due=Math.floor(slot.seconds*hz),frames=[],start=performance.now();
+  const due=Math.floor(slot.seconds*hz),start=performance.now();
   while(tick<due&&!battle.winner){
-    const count=battle.kills.length;
     stepSurvival(battle,1/hz);
     tick++;
-    if(tick%(hz*10)===0||count!==battle.kills.length)frames.push(sample());
     if(tick%90===0&&performance.now()-start>60)break;
   }
   const ready=tick>=due||!!battle.winner;
-  postMessage({frames,kills:battle.kills,now:ready?sample():null,winner:battle.winner});
+  if(ready)postMessage({kills:battle.kills,now:sample(),winner:battle.winner});
   setTimeout(update,ready?125:0);
 }
 onmessage=({data})=>{

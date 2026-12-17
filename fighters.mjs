@@ -1,5 +1,5 @@
 // Original TRENCH WAR roster: 20 emblems, 100 callsigns. All art is generated here as SVG.
-const emblem={
+export const emblem={
   bolt:'M6-28L-16 6H-1L-6 28L16-6H1Z',
   skull:'M0-25C-30-25-30 8-14 13V25H14V13C30 8 30-25 0-25ZM-11-9A7 7 0 1 1-11 5A7 7 0 1 1-11-9ZM11-9A7 7 0 1 1 11 5A7 7 0 1 1 11-9Z',
   flame:'M0-28C6-12 24-4 22 11A22 22 0 0 1-22 11C-22 0-14-8-8-13C-8-3-3 2 2 3C10-6 7-18 0-28Z',
