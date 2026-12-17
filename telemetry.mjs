@@ -1,12 +1,11 @@
 // Isolate deterministic math and catch-up work from the landing page.
 import './dmath.mjs';
-import {roster} from './fighters.mjs';
-import {slotAt,seedFor} from './schedule.mjs';
-import {seeded} from './survival-map.mjs';
-import {fighterStats,uniqueRoster} from './market.mjs';
-import {createSurvival,stepSurvival,airborneAt,planeAt,FULL} from './survival.mjs';
+import {slotAt} from './schedule.mjs';
+import {trainedBattle,FIRST,outcome,simulate,HZ as hz} from './career.mjs';
+import records from './career-data.mjs';
+import {stepSurvival,airborneAt,planeAt,FULL} from './survival.mjs';
 
-const hz=15;
+
 let number, battle, tick, paused=false;
 function sample(){
   const b=battle;
@@ -21,9 +20,11 @@ function update(){
   if(paused)return;
   const slot=slotAt(Date.now());
   if(number!==slot.number){
+    if(battle?.winner&&number===FIRST+records.length)records.push(outcome(battle));
+    while(FIRST+records.length<slot.number)records.push(simulate(FIRST+records.length,records).record);
     number=slot.number;
     tick=0;
-    battle=createSurvival(fighterStats(uniqueRoster(roster,100)),FULL.duration,seeded(seedFor(number,slot.start)),true);
+    battle=trainedBattle(number,records);
     postMessage({number,elapsed:slot.seconds,zones:battle.zones,ends:[FULL.loot,...battle.schedule.map(s=>s[1])],frames:[sample()]});
   }
   const due=Math.floor(slot.seconds*hz),frames=[],start=performance.now();

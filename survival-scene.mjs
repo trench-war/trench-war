@@ -44,9 +44,9 @@ export function createSurvivalScene(){
     if(cache.size>58)cache.delete(cache.keys().next().value);
     return tile;
   }
-  function paintGround(view,width,height,dpr){
+  function paintGround(view,width,height,dpr,economy){
     const {x,y,scale}=view;
-    const key=[x.toFixed(2),y.toFixed(2),scale.toFixed(5),width,height,dpr].join(',');
+    const key=[x.toFixed(2),y.toFixed(2),scale.toFixed(5),width,height,dpr,economy].join(',');
     if(last===key)return;
     const tw=Math.round(width*dpr),th=Math.round(height*dpr);
     if(terrain.width!==tw||terrain.height!==th){terrain.width=tw;terrain.height=th;}
@@ -58,8 +58,8 @@ export function createSurvivalScene(){
     const y0=between(Math.floor(top/CHUNK),0,cols-1),y1=between(Math.floor(bottom/CHUNK),0,cols-1);
     // Keep the geographic atlas as a low-resolution fallback while visible chunks are decoded.
     const count=(x1-x0+1)*(y1-y0+1);
-    const lod=scale>=.72?2:1;
-    if(count>53||scale<.26)ground.drawImage(atlas,0,0,w,h);
+    const lod=!economy&&scale>=.72?2:1;
+    if(count>(economy?24:53)||scale<(economy?.42:.26))ground.drawImage(atlas,0,0,w,h);
     else{
       let budget=lod===2?2:3,pending=false;
       const pixel=scale*dpr;

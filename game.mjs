@@ -1,54 +1,35 @@
 import './dmath.mjs';
-import { roster as ownRoster, soldier } from './fighters.mjs';
-import { slotAt, seedFor } from './schedule.mjs';
-import {seeded} from './survival-map.mjs';
-import { DemoMarketDataAdapter, fighterStats, uniqueRoster } from './market.mjs';
-import { LiveMarketDataAdapter } from './live-market.mjs';
+import {slotAt,EPOCH,SLOT} from './schedule.mjs';
+import {trainedBattle,FIRST,HZ as FULL_HZ,outcome} from './career.mjs';
+import records from './career-data.mjs';
 import { assets } from './assets/manifest.mjs';
-import { createBattle,stepBattle,teamColor } from './simulation.mjs';
+import { teamColor } from './simulation.mjs';
 import { createRenderer } from './renderer.mjs';
 
-import {createSurvival,stepSurvival,itemName,rarities,planeAt} from './survival.mjs';
+import {stepSurvival,itemName,rarities,planeAt} from './survival.mjs';
 import {protectionLevel,protectionMax} from './combat.mjs';
 import {attachSpectatorControls} from './spectator-controls.mjs';
 
 const byId=id=>document.getElementById(id);
-const adapter=new DemoMarketDataAdapter();
-const styles=await adapter.getSnapshot();
-const demo={source:'own',tokens:ownRoster};
-const live=new LiveMarketDataAdapter(styles.tokens);
-const source=byId('source'), refresh=byId('refresh'), restart=byId('restart');
-const autoButton=byId('auto'), shell=byId('shell');
-let latest=demo, matchSnapshot=demo, inFlight, auto=false, nextAt=0, clean=false;
+const shell=byId('shell');
+let matchSnapshot,clean=false,economy=false;
 let zoom=1, following=null, director=false, nextCut=0, cameraStage='', fighterById=new Map();
-const historyKey='trench-war:winners:v2';
 let history=[];
-try { history=JSON.parse(localStorage.getItem(historyKey))??[]; } catch {}
-if(!Array.isArray(history)) history=[];
 const ticker=f=>f.label??'$'+(f.symbol??f.id);
 const labelFor=id=>ticker(fighterById.get(id)??{id});
 const timeStamp=value=>new Date(value).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const priceFormat=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumSignificantDigits:6});
-const mode=byId('mode'),duration=byId('duration'),combatants=byId('combatants');
 const survival=()=>battle?.mode==='survival';
-const fullMode=()=>mode.value==='full';
-// Only the own roster is identical for everyone; LIVE MARKET data differs per viewer, so it plays locally.
-const synced=()=>fullMode()&&source.value==='own';
-const broadcast=()=>mode.value==='broadcast'||fullMode();
-const continuous=()=>broadcast()||auto;
+const broadcast=()=>true,fullMode=broadcast,synced=broadcast;
 const params=new URLSearchParams(location.search);
-const trailer=params.get('trailer')==='1';
-const FULL_HZ=15;
-let slot=null, tick=0, clockOffset=Number(params.get('offset'))*1000||0, trailerFrame=0, trailerStart=0;
+let slot=null,tick=0,clockOffset=params.has('diagnostics')?Number(params.get('offset'))*1000||0:0;
 const utcNow=()=>Date.now()+clockOffset;
 // Viewers' system clocks drift; the static host's Date header is a free shared reference.
 if(!params.has('offset'))fetch(location.pathname+'?clock='+Date.now(),{method:'HEAD',cache:'no-store'}).then(response=>{
   const server=Date.parse(response.headers.get('date'))+500;
   if(Number.isFinite(server)&&Math.abs(server-Date.now())>2500)clockOffset=server-Date.now();
 }).catch(()=>{});
-const winsKey='trench-war:wins:v1';
-let wins={counts:{},seen:[]};
-try { const saved=JSON.parse(localStorage.getItem(winsKey)); if(saved?.counts&&Array.isArray(saved.seen))wins=saved; } catch {}
+const wins={counts:{}};
 function updateWins(){
   const top=Object.entries(wins.counts).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,5);
   byId('wins').replaceChildren(...(top.length?top.map(([name,count])=>{
@@ -59,46 +40,18 @@ const cameraButton=byId('cameraMode');
 let hotCheck=0,preferDirector=true,shotFocus=null,shotTime=-1,lastAirDrop=null,cutCount=0;
 const canvas=byId('battle');
 const renderer=createRenderer(canvas,byId('radar'));
-const start=byId('start'), pause=byId('pause'), winner=byId('winner'), profile=byId('profile');
+const winner=byId('winner'), profile=byId('profile');
 const money=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:1});
 const timeString=t=>[Math.floor(t/60),Math.floor(t)%60].map(n=>String(n).padStart(2,'0')).join(':');
-const speeds=[...document.querySelectorAll('[data-speed]')];
 const portraits=new Map();
-let battle, state, selected, speed=1, boardKey='', feedKey='', lastAudio=0;
+let battle, state, selected, boardKey='', feedKey='', lastAudio=0;
 let audio, sound=false;
 const sounds=Object.fromEntries(Object.entries(assets.audio).map(([key,src])=>[key,new Audio(src)]));
-let lastFrame=0, simClock=0, lastHud=0, sample=0, frames=0, accumulator=0;
+let lastFrame=0, simClock=0, lastHud=0, sample=0, frames=0;
 
-function updateMarketStatus() {
-  const status=byId('marketStatus');
-  let label='Simulated data';
-  status.title='';
-  if(source.value==='live') {
-    if(latest.updatedAt) {
-      label='DEX Screener · '+(latest.status==='stale'?'STALE · ':'')+'Updated '+timeStamp(latest.updatedAt);
-      if(matchSnapshot.updatedAt && matchSnapshot.updatedAt!==latest.updatedAt) label+=' · Match '+timeStamp(matchSnapshot.updatedAt);
-      if(inFlight) label+=' · Refreshing';
-      status.title=new Date(latest.updatedAt).toLocaleString();
-    } else label='DEX Screener · '+(latest.status==='error'?'UNAVAILABLE':'Loading…');
-  }
-  status.textContent=label;
-  status.classList.toggle('stale',source.value==='live' && ['stale','error'].includes(latest.status));
-  if(source.value==='own')status.textContent=synced()&&slot?'MATCH #'+slot.number+' · same for every viewer':'Local match';
-  byId('recordSource').textContent=source.value==='own'?'SIMULATION':
-    'LIVE MARKET · DEX SCREENER'+(latest.status==='stale'?' · STALE':latest.status==='error'?' · UNAVAILABLE':'');
-  refresh.disabled=Boolean(inFlight);
-}
-
-async function loadMarket() {
-  if(source.value!=='live' || inFlight) return;
-  inFlight=live.getSnapshot();
-  updateMarketStatus();
-  const data=await inFlight;
-  inFlight=null;
-  if(source.value!=='live') return;
-  latest=data;
-  if(state==='standby') reset(continuous() && latest.tokens.length>=2?'running':'standby');
-  else updateMarketStatus();
+function updateMarketStatus(){
+  byId('marketStatus').textContent='MATCH #'+slot.number+' · UTC';
+  byId('recordSource').textContent='SIMULATION';
 }
 
 function camera(value) {
@@ -151,46 +104,34 @@ function updateHistory() {
 function stateLabel(next) {
   state=next;
   byId('status').textContent={standby:'STANDBY',running:broadcast()?'LIVE BROADCAST':'BATTLE LIVE',paused:'PAUSED',ended:'MATCH COMPLETE'}[state];
-  for(const control of [pause,restart,autoButton,duration,combatants,...speeds])control.disabled=synced();
   byId('statusDot').classList.toggle('running',state==='running');
-  start.disabled=state==='running'||battle.fighters.length<2;
-  restart.disabled=battle.fighters.length<2;
-  start.querySelector('span').textContent=state==='paused'?'Resume':state==='ended'?'New Battle':'Start Battle';
-  pause.disabled=state!=='running'||synced();
-  if(synced())start.disabled=restart.disabled=true;
 }
 
-function reset(next) {
-  nextAt=0;
-  const changedSource=latest.source!==matchSnapshot.source;
-  matchSnapshot=latest;
-  if(changedSource) portraits.clear();
-  const world=mode.value==='survival'||broadcast();
-  if(synced()){slot=slotAt(utcNow());next='running';}
+function reset(current){
+  slot=current;
   tick=0;
-  const requested=fullMode()||trailer?100:world?Number(combatants.value):20;
-  let entrants=uniqueRoster(matchSnapshot.tokens,requested);
-  if(matchSnapshot.source==='live')entrants=entrants.map(t=>({...t,art:ownRoster[t.index%20].art,logo:ownRoster[t.index%20].logo}));
-  if(trailer)entrants=entrants.map(f=>({...f,art:soldier('#8d9aa1'),color:'#b9c6cc',label:''}));
-  const roster=fighterStats(entrants);
-  const rosterNote=byId('rosterNote');
-  rosterNote.hidden=requested===roster.length;
-  rosterNote.textContent=roster.length+' available / '+requested+' requested';
-  if(synced())battle=createSurvival(roster,3600,seeded(seedFor(slot.number,slot.start)),true);
-  else if(trailer)battle=createSurvival(roster,510,seeded(Number(params.get('seed'))||20261216));
-  else battle=world?createSurvival(roster,Number(duration.value)+(duration.value==='480'?30:0),Math.random,fullMode()):createBattle(roster,mode.value);
+  before.clear();
+  battle=trainedBattle(slot.number,records);
+  const roster=battle.fighters;
+  matchSnapshot={source:'own',tokens:roster};
+  wins.counts=Object.fromEntries(roster.filter(f=>f.skill.wins).map(f=>[ticker(f),f.skill.wins]));
+  const count=roster[0].skill.matches;
+  history=records.slice(Math.max(0,count-18),count).reverse().map((record,i)=>{
+    const n=slot.number-i-1;
+    return {at:EPOCH+n*SLOT+record.time*1000,name:ticker(roster[record.order.indexOf(99)]),
+      source:'#'+n,mode:'ROYALE',time:timeString(record.time),winnerKills:record.ko};
+  });
+  updateHistory();
+  updateWins();
   shell.classList.toggle('survival',survival());
   shell.classList.toggle('broadcast',broadcast());
   cameraButton.hidden=!survival();
-  autoButton.disabled=broadcast();autoButton.setAttribute('aria-pressed',String(continuous()));
   byId('boardTitle').textContent=broadcast()?'BROADCAST LEADERBOARD':'LIVE LEADERBOARD';
   byId('arena').dataset.mode=battle.mode;
-  duration.hidden=combatants.hidden=!survival()||fullMode();
   byId('winsPanel').hidden=!fullMode();
   byId('loserLabel').textContent=matchSnapshot.source==='live'?'BIGGEST LOSER':'LOWEST HEALTH';
   byId('radar').height=survival()?142:176;
   byId('feedKind').textContent=survival()&&!broadcast()?'FIELD LOG':'KILL FEED';
-  accumulator=0;
   if(survival())renderer.spectator.reset(true);
   spectatorControls.clear();
   fighterById=new Map(battle.fighters.map(f=>[f.id,f]));
@@ -208,10 +149,10 @@ function reset(next) {
   feedKey='';
   winner.hidden=true;
   byId('countdown').textContent='';
-  byId('fieldMode').textContent=broadcast()?'LIVE ARENA':survival()?'SURVIVAL':mode.value==='teams'?'BULL vs BEAR':'FREE FOR ALL';
+  byId('fieldMode').textContent=broadcast()?'LIVE ARENA':survival()?'SURVIVAL':battle.mode==='teams'?'BULL vs BEAR':'FREE FOR ALL';
   if(profile.open) profile.close();
-  stateLabel(next);
-  if(next==='running') deploy();
+  stateLabel('running');
+  deploy();
   updateMarketStatus();
   updateHud();
 }
@@ -320,7 +261,7 @@ function updateFeed() {
     items.unshift(item);
   } else if(!items.length) {
     items.push(make('li',state==='standby'?(battle.fighters.length?'» Roster loaded. Awaiting start.':'» Awaiting DEX Screener roster.'):'» Combatants deployed.'));
-    items.push(make('li',mode.value==='teams'?'» Bull and Bear squads assigned.':survival()?'» Scavenge · Equip · Survive':'» Free-for-all rules active.'));
+    items.push(make('li',battle.mode==='teams'?'» Bull and Bear squads assigned.':survival()?'» Scavenge · Equip · Survive':'» Free-for-all rules active.'));
   }
   byId('feed').replaceChildren(...items.slice(0,5));
 }
@@ -347,12 +288,9 @@ function updateHud() {
     if(battle.full){
       const t=battle.elapsed;
       value=battle.duel?'FINAL DUEL':t<300?'DROP & LOOT · FIGHTS OPEN IN '+timeString(Math.ceil(300-t)):
-        'PHASE '+Math.min(phase,8)+' / 8 · '+(battle.living<=2?'DUEL AT '+timeString(3565):(battle.closing?'ZONE CLOSING ':'NEXT ZONE ')+timeString(Math.max(0,Math.ceil(battle.zoneTimer??0))));
+        'PHASE '+Math.min(phase,8)+' / 8 · '+(battle.living<=2?'DUEL AT '+timeString(3560):(battle.closing?'ZONE CLOSING ':'NEXT ZONE ')+timeString(Math.max(0,Math.ceil(battle.zoneTimer??0))));
     }
     if(field.textContent!==value)field.textContent=value;
-    const intro=byId('intro');
-    const hidden=state!=='running'||battle.elapsed>3.4;
-    if(intro.hidden!==hidden)intro.hidden=hidden;
   }
   if(profile.open && profile.dataset.kind==='fighter') {
     const f=fighterById.get(selected);
@@ -376,10 +314,14 @@ function openProfile(f) {
   profile.dataset.kind='fighter';
   const heading=make('h2',null,'profile-name');
   heading.id='fighterHeading';
-  heading.append(avatar(f),f.name+' · '+ticker(f));
+  heading.append(avatar(f),f.name===ticker(f)?f.name:f.name+' · '+ticker(f));
   profile.setAttribute('aria-labelledby',heading.id);
   const list=make('dl');
+  const skill=f.skill,percent=v=>Math.round(v*100)+'%';
   const rows=[
+    ['Wins',skill.wins],['Matches',skill.matches],['Favorite weapon',skill.favorite.name],
+    ['Accuracy',percent(skill.accuracy)],['Reaction',percent(skill.reaction)],
+    ['Caution',percent(skill.caution)],['Zone awareness',percent(skill.zone)],
     ...(survival()?[
       ['Style',f.brain.name],['Tactics',f.action,'profileIntent'],['Weapon',itemName(f.weaponItem),'profileWeapon'],
       ['Body armor',protectionLabel(f.armorItem),'profileArmor'],['Helmet',protectionLabel(f.helmet),'profileHelmet'],
@@ -387,11 +329,7 @@ function openProfile(f) {
       ['Supplies',supplyLabel(f),'profileSupplies']
     ]:[['Weapon',f.weapon],['Team',battle.mode==='teams'?f.team.toUpperCase():'Solo']]),
     ['Health',Math.ceil(f.hp)+' / '+Math.ceil(f.maxHp),'profileHp'],
-    ['Eliminations',f.kills,'profileKo'], [survival()?'Market damage bonus':'Attack power',survival()?Math.round((f.damage-1)*100)+'%':f.damage.toFixed(1)],
-    ['Attack speed',(survival()?f.tempo:f.rate).toFixed(2)+'×'], [survival()?'Market armor':'Armor',Math.round(f.armor*100)+'%'],
-    ['Size',f.size.toFixed(2)+'×'], ...(f.price==null?[]:[['Price',priceFormat.format(f.price)],['Network',f.chain]]), ['Market cap',money.format(f.marketCap)],
-    ['24h volume',money.format(f.volume)], ['Liquidity',money.format(f.liquidity)],
-    ['24h price change',(f.change>=0?'+':'')+f.change.toFixed(1)+'%']
+    ['Eliminations',f.kills,'profileKo']
   ];
   for(const [label,value,id] of rows) {
     const dd=make('dd',value);
@@ -403,8 +341,7 @@ function openProfile(f) {
     followFighter(f.id);
     profile.close();
   });
-  if(f.own)rows.splice(rows.findIndex(row=>row[0]==='Market cap'),4);
-  const origin=matchSnapshot.source==='live'?'DEX SCREENER · '+timeStamp(matchSnapshot.updatedAt):'TRENCH WAR FIGHTER · SIMULATION';
+  const origin='CAREER SINCE #'+FIRST+' · SIMULATION';
   byId('profileBody').replaceChildren(heading,make('div',origin,'profile-tag'),list,follow);
   if(!profile.open) {if(survival())profile.show();else profile.showModal();}
 }
@@ -451,21 +388,11 @@ function finish() {
     (victor?' · '+(teams?ticker(victor)+' ':'')+victor.kills+' KO':'')+
     (victor&&survival()?' · '+victor.damageDealt+' DMG · '+victor.pickups+' ITEMS · '+victor.heals+' HEALS · '+Math.round(victor.distance)+' m':'');
   winner.hidden=false;
-  const counted=synced()&&wins.seen.includes(slot.number);
-  if(synced()&&!counted){
-    wins.counts[name]=(wins.counts[name]??0)+1;
-    wins.seen=[...wins.seen,slot.number].slice(-500);
-    try { localStorage.setItem(winsKey,JSON.stringify(wins)); } catch {}
-    updateWins();
-  }
-  if(!counted&&!trailer){
-    const entry={at:Date.now(),name,source:matchSnapshot.source==='live'?'LIVE':'SIM',
-      mode:teams?'SQUADS':fullMode()?'FULL MATCH':broadcast()?'LIVE ARENA':survival()?'SURVIVAL':'ROYALE',time,winnerKills:victor?.kills??0};
-    history=[entry,...history].slice(0,18);
-    try { localStorage.setItem(historyKey,JSON.stringify(history)); } catch {}
-    updateHistory();
-  }
-  nextAt=continuous()&&!synced()&&!trailer?performance.now()+(fullMode()?120000:6000):0;
+  if(slot.number===FIRST+records.length)records.push(outcome(battle));
+  wins.counts[name]=(wins.counts[name]??0)+1;
+  history=[{at:slot.start+battle.elapsed*1000,name,source:'#'+slot.number,mode:'ROYALE',time,winnerKills:victor.kills},...history].slice(0,18);
+  updateWins();
+  updateHistory();
   updateHud();
 }
 
@@ -499,7 +426,7 @@ function directedTarget(){
   let target=fighterById.get(following);
   // A quiet shot gives way as soon as shooting starts anywhere.
   if(battle.elapsed>=hotCheck||battle.elapsed<hotCheck-2){
-    hotCheck=battle.elapsed+1;
+    hotCheck=battle.elapsed+(economy?2:1);
     if(['FIELD WATCH','LEADER SPOTLIGHT'].includes(byId('shotLabel').textContent)&&hottestFight())nextCut=battle.elapsed;
   }
   if((battle.elapsed>=nextCut&&battle.flight.landed>0)||target?.hp<=0){
@@ -511,7 +438,7 @@ function directedTarget(){
     const leader=fighters.reduce((best,f)=>f.kills>best.kills?f:best);
     const final=battle.full?battle.living<=6:battle.zone.r<540;
     const hot=hottestFight();
-    nextCut=time+Math.max(8,4.8*speed);
+    nextCut=time+8;
     cutCount++;
     shotFocus=null;
     if(broadcast()&&drop&&drop!==lastAirDrop&&(!drop.landed||drop.contested||!near.length)){
@@ -564,8 +491,6 @@ function fingerprint(){
 }
 const checkpoints=params.has('diagnostics')?(window.checkpoints={}):null;
 function stepShared(now){
-  const current=slotAt(utcNow());
-  if(current.number!==slot.number){reset('running');deploy();}
   const due=(utcNow()-slot.start)/1000*FULL_HZ;
   const t0=performance.now(), behind=due-tick>FULL_HZ*3;
   while(tick<Math.floor(due)&&!battle.winner){
@@ -581,8 +506,29 @@ function stepShared(now){
   if(catching)byId('syncText').textContent=Math.floor(100*tick/due)+'%';
   return catching?null:due-Math.floor(due);
 }
+async function join(){
+  for(;;){
+    const current=slotAt(utcNow());
+    if(current.number<=FIRST+records.length){reset(current);return;}
+    byId('sync').hidden=false;
+    byId('syncText').textContent='CAREER #'+(FIRST+records.length);
+    await new Promise((resolve,reject)=>{
+      const worker=new Worker(new URL('./career-worker.mjs',import.meta.url),{type:'module'});
+      worker.onerror=e=>{worker.terminate();reject(e);};
+      worker.onmessage=({data})=>{
+        records.push(data);
+        byId('syncText').textContent='CAREER #'+(FIRST+records.length);
+        if(FIRST+records.length>=current.number){worker.terminate();resolve();}
+      };
+      worker.postMessage({number:current.number,records});
+    });
+  }
+}
 function frame(now) {
-  if(trailer)return trailerLoop(now);
+  if(slotAt(utcNow()).number!==slot.number){
+    join().then(()=>requestAnimationFrame(frame));
+    return;
+  }
   const real=(now-lastFrame)/1000;
   const dt=lastFrame?Math.min(real,survival()?.10:.05):0;
   lastFrame=now;
@@ -593,29 +539,7 @@ function frame(now) {
     if(blend!==null&&kills!==battle.kills.length)playHit(true);
     if(state==='running'&&battle.winner)finish();
     simClock+=dt;
-  } else if(state==='running'||state==='ended') {
-    const step=dt;
-    const before=battle.kills.length;
-    let shot=false;
-    if(survival()){
-      const tick=1/30;
-      accumulator+=dt*speed;
-      const count=battle.effects.length;
-      while(accumulator>=tick){stepSurvival(battle,tick);accumulator-=tick;}
-      shot=battle.effects.length>count;
-    }else for(let i=0;i<speed;i++){
-      const count=battle.effects.length;
-      stepBattle(battle,step);
-      if(battle.effects.length>count) shot=true;
-    }
-    if(shot||before!==battle.kills.length) playHit(before!==battle.kills.length);
-    if(state==='running'&&battle.winner) finish();
-    simClock+=dt*speed;
-  } else if(state==='standby') {
-    simClock+=dt;
-    for(const f of battle.fighters) f.intro=Math.max(0,f.intro-dt);
   }
-  if(nextAt && now>=nextAt) {reset('running');deploy();}
   if(survival()){
     spectatorControls.step(dt);
     if(!director&&following&&fighterById.get(following)?.hp<=0)stopFollowing();
@@ -633,11 +557,11 @@ function frame(now) {
       if(p&&f.hp>0&&f.landed){f.x=p[0]+(f.x-p[0])*blend;f.y=p[1]+(f.y-p[1])*blend;}
     }
   }
-  renderer.render(battle,simClock,following??selected,target,dt,clean);
+  renderer.render(battle,simClock,following??selected,target,dt,clean,economy);
   if(actual)battle.fighters.forEach((f,i)=>{[f.x,f.y]=actual[i];});
   if(state==='ended') {
-    const wait=synced()?Math.ceil((slot.end-utcNow())/1000):Math.ceil((nextAt-now)/1000);
-    const text=synced()||nextAt?'NEXT MATCH IN '+timeString(Math.max(0,wait)):'';
+    const wait=Math.ceil((slot.end-utcNow())/1000);
+    const text='NEXT MATCH IN '+timeString(Math.max(0,wait));
     const countdown=byId('countdown');
     if(countdown.textContent!==text) countdown.textContent=text;
   }
@@ -645,58 +569,14 @@ function frame(now) {
   if(!sample) sample=now;
   frames++;
   if(now-sample>=1200) {
+    const fps=frames*1000/(now-sample);
+    if(fps<55)economy=true;
+    else if(fps>59)economy=false;
     if(!clean) byId('fps').textContent=Math.round(frames*1000/(now-sample))+' FPS';
     sample=now;frames=0;
   }
   requestAnimationFrame(frame);
 }
-// Trailer: simulation and camera advance in fixed 1/60 s frames, so frame N is the same on every take.
-function trailerLoop(now){
-  trailerStart||=now;
-  const due=Math.min(trailerFrame+4,Math.floor((now-trailerStart)*.06));
-  while(trailerFrame<due){
-    trailerFrame++;
-    if(trailerFrame%2===0)stepSurvival(battle,1/30);
-    renderer.spectator.step(1/60,null);
-  }
-  simClock=trailerFrame/60;
-  const target=battle.winner?fighterById.get(battle.winner):directedTarget();
-  renderer.render(battle,simClock,null,target,1/60,true);
-  requestAnimationFrame(frame);
-}
-
-start.addEventListener('click',()=>{
-  if(state==='ended')reset('running');
-  else {
-    if(state==='standby') {
-      if(survival()&&!autoConfigured){auto=true;autoButton.setAttribute('aria-pressed','true');}
-      deploy();
-    }
-    stateLabel('running');
-  }
-  updateHud();
-});
-pause.addEventListener('click',()=>{stateLabel('paused');updateHud();});
-restart.addEventListener('click',()=>reset('running'));
-mode.addEventListener('change',()=>{preferDirector=true;reset(continuous()&&latest.tokens.length>=2?'running':'standby');if(state==='running')deploy();});
-for(const control of [duration,combatants])control.addEventListener('change',()=>reset(state==='running'?'running':'standby'));
-source.addEventListener('change',()=>{
-  const isLive=source.value==='live';
-  refresh.hidden=!isLive;
-  latest=isLive?{source:'live',status:'loading',tokens:[]}:demo;
-  reset(continuous()&&latest.tokens.length>=2?'running':'standby');
-  if(isLive) loadMarket();
-});
-refresh.addEventListener('click',loadMarket);
-setInterval(loadMarket,60000);
-let autoConfigured=false;
-autoButton.addEventListener('click',()=>{
-  autoConfigured=true;
-  auto=!auto;
-  autoButton.setAttribute('aria-pressed',String(auto));
-  if(auto && state==='standby' && latest.tokens.length>=2) reset('running');
-  nextAt=auto && state==='ended'?performance.now()+6000:0;
-});
 function setClean(hidden) {
   clean=hidden;
   shell.classList.toggle('clean',clean);
@@ -723,10 +603,6 @@ canvas.addEventListener('wheel',event=>{
   event.preventDefault();
   camera(zoom-Math.sign(event.deltaY)*.12);
 },{passive:false});
-speeds.forEach(button=>button.addEventListener('click',()=>{
-  speed=Number(button.dataset.speed);
-  speeds.forEach(candidate=>candidate.setAttribute('aria-pressed',String(candidate===button)));
-}));
 byId('sound').addEventListener('click',async event=>{
   const button=event.currentTarget;
   try {
@@ -779,23 +655,6 @@ const spectatorControls=attachSpectatorControls({
   cancel:stopFollowing,reset:clearCamera,follow:followFighter,
   selected:()=>fighterById.get(selected),following:()=>following
 });
-source.value='own';
-mode.value=trailer?'survival':params.get('broadcast')==='1'&&params.get('mode')==='arena'?'broadcast':'full';
-updateHistory();
-updateWins();
-reset(broadcast()||trailer?'running':'standby');
-if(broadcast())deploy();
-if(trailer){
-  director=true;cameraStage='';nextCut=0;
-  speed=1;
-  // &t=240 starts the take four minutes into the match.
-  const skip=Math.min(500,Number(params.get('t'))||0);
-  while(battle.elapsed<skip&&!battle.winner)stepSurvival(battle,1/30);
-  shell.classList.add('trailer');
-}
-if(params.get('feed')==='clean'||trailer)setClean(true);
+await join();
+if(params.get('feed')==='clean'||params.has('trailer'))setClean(true);
 requestAnimationFrame(frame);
-
-
-
-

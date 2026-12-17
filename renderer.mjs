@@ -371,7 +371,7 @@ export function createRenderer(canvas, radar, roster) {
     }
   }
 
-  function render(battle,clock,selected,target,dt,hidden) {
+  function render(battle,clock,selected,target,dt,hidden,economy=false) {
     clean=hidden;
     const survival=battle.mode==='survival';
     if(worldMode!==survival){
@@ -401,16 +401,16 @@ export function createRenderer(canvas, radar, roster) {
     const visible=(x,y,margin=0)=>x*zoom+offsetX>=-margin*zoom&&x*zoom+offsetX<=w+margin*zoom
       &&y*zoom+offsetY>=-margin*zoom&&y*zoom+offsetY<=h+margin*zoom;
     if(worldMode){
-      scene.paintGround(spectator.view,w,h,dpr);
+      scene.paintGround(spectator.view,w,h,dpr,economy);
       scene.draw(ctx,battle,visible,zoom,clock,paratrooper);
     }
     hitboxes=[];
     density=Math.min(1,Math.sqrt(25/battle.fighters.length));
-    const ordered=battle.fighters.filter(f=>f.hp>0||f.dead>0).sort((a,b)=>a.y-b.y);
+    const ordered=battle.fighters.filter(f=>(f.hp>0||f.dead>0)&&(!worldMode||f.landed&&visible(f.x,f.y,190))).sort((a,b)=>a.y-b.y);
     for(const f of ordered){
       if(!worldMode){sprite(f,battle.mode,clock,selected===f.id);continue;}
-      if(!f.landed||!visible(f.x,f.y,190))continue;
-      if(zoom>=.29){sprite(f,battle.mode,clock,selected===f.id);continue;}
+
+      if(zoom>=(economy?.44:.29)){sprite(f,battle.mode,clock,selected===f.id);continue;}
       if(f.hp<=0)continue;
       const radius=(selected===f.id?4:2.6)/zoom;
       ctx.beginPath();ctx.arc(f.x,f.y,radius,0,TAU);ctx.fillStyle=f.color;ctx.fill();
@@ -420,7 +420,7 @@ export function createRenderer(canvas, radar, roster) {
       if(worldMode){
         ctx.setTransform(dpr,0,0,dpr,0,0);
         const occupied=[];
-        const labels=hitboxes.filter(box=>zoom>=.29||box.selected).map(box=>({...box,x:box.x*zoom+offsetX,labelY:box.labelY*zoom+offsetY,size:box.size*zoom}));
+        const labels=hitboxes.filter(box=>zoom>=(economy?.44:.29)||box.selected).map(box=>({...box,x:box.x*zoom+offsetX,labelY:box.labelY*zoom+offsetY,size:box.size*zoom}));
         labels.sort((a,b)=>Number(b.selected)-Number(a.selected)||a.labelY-b.labelY);
         for(const box of labels) drawLabel(box,occupied);
         ctx.setTransform(dpr*zoom,0,0,dpr*zoom,dpr*offsetX,dpr*offsetY);
@@ -433,11 +433,11 @@ export function createRenderer(canvas, radar, roster) {
         for(const box of hitboxes) drawLabel(box);
       }
     }
-    for(const effect of battle.effects) if(!worldMode||zoom>=.29&&visible(effect.x,effect.y,530))drawEffect(effect);
+    for(const effect of battle.effects) if(!worldMode||zoom>=(economy?.44:.29)&&visible(effect.x,effect.y,530))drawEffect(effect);
     if(!clean){
       if(worldMode){
         const now=performance.now();
-        if(now-survivalMapTime>82){scene.radar(map,battle,spectator.view,w,h);survivalMapTime=now;}
+        if(now-survivalMapTime>(economy?220:82)){scene.radar(map,battle,spectator.view,w,h);survivalMapTime=now;}
       }else if(clock-lastMap>.08 || clock<lastMap){drawMap(battle,clock);lastMap=clock;}
     }
   }

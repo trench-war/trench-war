@@ -191,3 +191,16 @@ dialog{z-index:5;width:min(330px,95vw);border:1px solid #6898a8;background:#101e
 .wins b{color:#ffc468}
 .shell.trailer .record-tools{display:none}
 .shell.trailer canvas{cursor:none}
+
+/* Keep the fighter sheet and camera controls clear of the broadcast overlays. */
+.workspace:has(#profile[open]) .arena{z-index:3}
+.survival #profile dl{grid-template-columns:minmax(104px,auto) 1fr}
+.survival #profile dd{min-width:0;overflow-wrap:anywhere}
+.survival #profile dd:nth-child(-n+6){color:#ffca81;font-weight:700}
+.survival #profile .close{position:sticky;float:right;top:0;background:#101e2a}
+@media(min-width:901px){
+  .broadcast .broadcast-strip{left:200px;bottom:11px}
+  .survival #profile[open]{right:calc(clamp(185px,16.5vw,220px) + 25px)}
+  .workspace:has(#profile[open]) .arena{z-index:auto}
+}
+@media(max-width:900px){.broadcast .broadcast-strip{display:none}}

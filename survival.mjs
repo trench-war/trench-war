@@ -37,7 +37,7 @@ export function quotaAt(b){
   if(t>=FULL.duel)return 1;
   let at=FULL.loot,alive=n;
   for(const [i,[,end]] of b.schedule.entries()){
-    const stop=i===7?FULL.duel-90:end,next=Math.max(2,Math.round(n*survivorsAfterPhase[i]));
+    const stop=i===7?3540:end,next=Math.max(3,Math.round(n*survivorsAfterPhase[i]));
     if(t<stop)return Math.round(alive+(next-alive)*Math.max(0,t-at)/(stop-at));
     at=stop;alive=next;
   }
@@ -115,6 +115,12 @@ export function createSurvival(roster,duration=600,random=Math.random,full=false
       weaponItem:{...blade,rarity:0},melee:{...blade,rarity:0},grenade:0,smoke:0,building:null,armorItem:null,helmet:null,meds:0,ammo:22,rounds:0,reload:0,retreatUntil:0,retreatReady:0,
       pickups:0,heals:0,damageDealt:0,distance:0,shots:0,lastShotAt:-10,aimTarget:null,aimAt:0,landIndex:i,coverUses:0,path:[],heal:0,oldX:p.x,oldY:p.y,
       reconsider:random()*.7,tempo:clamp(1+(f.rate-1)*.19,.93,1.07)});
+    if(f.skill){
+      const skill=f.skill;
+      f.brain={...f.brain,retreat:.23+.37*skill.caution,range:skill.favorite.range};
+      f.weaponItem={...skill.favorite,rarity:0};
+      f.rounds=f.weaponItem.mag;
+    }
     f.maxHp=100;f.hp=100;
     f.armor=clamp((f.armor-.08)*.19,0,.055);
     f.damage=clamp(1+(f.damage-12)*.01,.94,1.06);
@@ -143,7 +149,7 @@ function effect(b,kind,f,color,life,extra={}){
 }
 function value(f,item){
   if(!item)return -1;
-  if(item.slot==='weapon')return item.dmg/Math.sqrt(item.delay)*.29+item.rarity*3.35+item.priority
+  if(item.slot==='weapon')return (item.name===f.skill?.favorite.name?4:0)+item.dmg/Math.sqrt(item.delay)*.29+item.rarity*3.35+item.priority
     -Math.abs((f.building?Math.min(f.brain.range,230):f.brain.range)-item.range)*.022
     +(item.fx==='fire'&&f.building?5:0)+(item.mag?5:0)
     +(f.brain.name==='Sniper'&&['beam','rail','dmr'].includes(item.fx)?4:0)
@@ -207,23 +213,31 @@ function cover(b,f,enemy){
 function decide(b,f){
   const {zone,random}=b;
   const enemies=nearby(b.units,f,780);
-  let enemy=null,dist=Infinity,visible=false;
+  let enemy=null,dist=Infinity,visible=false,bestCost=Infinity;
+  const lowAmmo=f.skill&&f.rounds+f.ammo<=Math.ceil(f.weaponItem.mag*.25);
+  const reach=f.rounds+f.ammo?f.weaponItem.range:f.melee.range;
   const tension=b.full?clamp((b.living-b.quota)/Math.max(2,b.quota*.08),0,1):clamp((b.elapsed/b.duration-.51)/.41,0,1);
   const detection=112+tension*620;
   const armed=b.full?b.elapsed>FULL.loot&&!held(b):b.elapsed>43;
   if(armed&&b.elapsed>f.landAt+9) for(const t of enemies){
     if(t===f||t.hp<=0||b.elapsed<t.landAt+9) continue;
     const d=gap(f,t);
-    if(d>=dist||d>detection)continue;
+    if((!f.skill&&d>=dist)||d>detection)continue;
     const sight=canSee(b,f,t);
     if(!sight&&d>(f.building||t.building?180:260))continue;
+    if(f.skill){
+      const cost=d+Math.max(0,d-reach)*1.6+(sight?0:120)+(t.building?45:0)
+        +t.hp/t.maxHp*(lowAmmo?170:65)-(f.building&&sight?50:0);
+      if(cost>=bestCost)continue;
+      bestCost=cost;
+    }
     dist=d;enemy=t;visible=sight;
   }
   f.target=enemy;
   const next=b.nextZone;
   const span0=b.schedule[b.phase];
   const until=b.closing||!span0?Math.max(0,b.zoneTimer):b.zoneTimer+span0[1]-span0[0];
-  const urgent=b.phase>0&&(gap(next,f)-next.r>Math.max(45,until*94)||b.closing&&gap(next,f)>next.r+80);
+  const urgent=b.phase>0&&(gap(next,f)-next.r>Math.max(45,until*(f.skill?108-f.skill.zone*52:94))||b.closing&&gap(next,f)>next.r+80);
   if(!within(zone,f,35)||urgent){
     f.action='ROTATING TO ZONE';
     if(!f.path.length||!f.goal||!within(next,f.goal,Math.min(34,next.r*.3))) {
@@ -235,7 +249,9 @@ function decide(b,f){
   if(health<.76&&f.meds>0&&(!visible||dist>390)){
     f.action='HEALING';setGoal(b,f,null);f.heal=1.35;f.meds--;return;
   }
-  const escape=health<f.brain.retreat&&(f.meds>0||f.hit>0||b.elapsed<f.retreatUntil)&&(b.elapsed>=f.retreatReady||b.elapsed<f.retreatUntil);
+  const disengage=f.skill&&!b.duel&&b.living>2&&(health<.23||lowAmmo&&dist>reach*.7);
+  const escape=disengage||health<f.brain.retreat&&(f.meds>0||f.hit>0||b.elapsed<f.retreatUntil)&&(b.elapsed>=f.retreatReady||b.elapsed<f.retreatUntil);
+  if(disengage&&enemy&&!visible)f.target=enemy=null;
   if(enemy&&visible&&(escape||(f.brain.name==='Cautious'&&dist>f.weaponItem.range*.93&&dist<480))){
     if(escape&&b.elapsed>=f.retreatUntil){f.retreatUntil=b.elapsed+2.5;f.retreatReady=b.elapsed+8;}
     const p=cover(b,f,enemy);
@@ -244,7 +260,7 @@ function decide(b,f){
       if(f.action!=='TAKING COVER'){f.coverUses++;b.metrics.cover++;}
       f.action='TAKING COVER';setGoal(b,f,p);return;
     }
-    if(escape){
+    if(escape&&(!disengage||!lowAmmo||health<.23)){
       f.action='RETREATING';
       setGoal(b,f,randPoint(b,p=>gap(f,p)<440&&gap(enemy,p)>dist+70&&within(zone,p,25),f,430));
       return;
@@ -269,6 +285,7 @@ function decide(b,f){
     const score=(.54+item.rarity*.30+benefit+(item.fromDrop?.45:0)+indoor)*f.brain.loot-distance/lootRange;
     if(score>best){target=item;best=score;}
   }
+  if(lowAmmo&&enemy&&dist>reach*.7&&!b.duel)f.target=enemy=null;
   const threat=enemy?(.69+tension*.61-dist/700)*f.brain.fight+(visible&&dist<current?.28+tension*.28:0):0;
   if(target&&best>threat){
     f.action=target.fromDrop?'CONTESTING AIRDROP':target.building?'LOOTING ROOMS':'SCAVENGING';
@@ -419,6 +436,11 @@ export function stepSurvival(b,dt){
   b.elapsed+=dt;
   if(b.full){
     b.quota=quotaAt(b);
+    // Resolve stragglers by health at the scheduled cut, even after a long stalemate.
+    if(b.elapsed>=FULL.duel&&b.living>2){
+      const ranked=b.fighters.filter(f=>f.hp>0).sort((a,c)=>c.hp-a.hp||a.landIndex-c.landIndex);
+      for(const f of ranked.slice(2).reverse())eliminate(b,f,null,'ZONE');
+    }
     if(!b.duel&&b.elapsed>=FULL.duel&&b.living===2){
       b.duel=true;
       // A large health pool: with match health one sniper round would end the finale in a second.
@@ -483,7 +505,7 @@ export function stepSurvival(b,dt){
     }
     if((f.reconsider-=dt)<=0){
       decide(b,f);
-      f.reconsider=.48+b.random()*.43;
+      f.reconsider=(.48+b.random()*.43)*(f.skill&&f.target?1.14-.42*f.skill.reaction:1);
     }
     const next=f.path[0];
     if(next){
@@ -514,7 +536,7 @@ export function stepSurvival(b,dt){
     const distance=gap(f,target);
     if(distance>weapon.range||!canSee(b,f,target)||!weapon.mag&&f.building!==target.building){f.aimTarget=null;continue;}
     if(f.aimTarget!==target){
-      f.aimTarget=target;f.aimStart=b.elapsed;f.aimAt=b.elapsed+(weapon.mag?.46+weapon.delay*.2:.25);
+      f.aimTarget=target;f.aimStart=b.elapsed;f.aimAt=b.elapsed+(weapon.mag?.46+weapon.delay*.2:.25)*(f.skill?1.15-.5*f.skill.reaction:1);
     }
     if(b.elapsed<f.aimAt)continue;
     f.face=target.x>f.x?1:-1;f.shots++;f.lastShotAt=b.elapsed;
@@ -525,7 +547,7 @@ export function stepSurvival(b,dt){
     b.metrics.weaponShots[weapon.name]=(b.metrics.weaponShots[weapon.name]??0)+1;
     f.lastWeapon=weapon;
     const spread=weapon.spread*(.64+distance/weapon.range*.84)+f.moving*.07+target.moving*.07-(weapon.rarity??0)*.018;
-    const missed=b.random()<spread;
+    const missed=b.random()<spread*(f.skill?1.2-.58*f.skill.accuracy:1);
     const cross=missed?(b.random()<.5?-1:1)*(27+b.random()*47):0;
     const ox=distance?(target.y-f.y)*cross/distance:0,oy=distance?(f.x-target.x)*cross/distance:0;
     effect(b,weapon.fx,f,color,.24,{tx:target.x+ox,ty:target.y+oy});
@@ -568,5 +590,3 @@ export function stepSurvival(b,dt){
     }
   }
 }
-
-
